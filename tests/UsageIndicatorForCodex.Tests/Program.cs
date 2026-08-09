@@ -1449,14 +1449,19 @@ static void ServesCanonicalStopCommandPipe()
     var userIdentity = $"S-1-5-21-{Guid.NewGuid():N}";
     using var primary = new SingleInstanceService(userIdentity);
     var received = new List<InstanceCommand>();
-    var responsesSent = new List<InstanceCommand>();
+    using var responseSent = new ManualResetEventSlim();
+    InstanceCommand? sentResponse = null;
     primary.Start(
         (command, _) =>
         {
             received.Add(command);
             return Task.FromResult(true);
         },
-        command => responsesSent.Add(command));
+        command =>
+        {
+            sentResponse = command;
+            responseSent.Set();
+        });
 
     var orderedResult = SingleInstanceService.TrySendAsync(
             [$"UsageIndicatorForCodex-missing-{Guid.NewGuid():N}", primary.PipeName],
@@ -1466,8 +1471,8 @@ static void ServesCanonicalStopCommandPipe()
     AssertEqual(true, orderedResult ?? false);
     AssertEqual(1, received.Count);
     AssertEqual(InstanceCommand.Exit, received[0]);
-    AssertEqual(1, responsesSent.Count);
-    AssertEqual(InstanceCommand.Exit, responsesSent[0]);
+    AssertEqual(true, responseSent.Wait(TimeSpan.FromSeconds(5)));
+    AssertEqual(InstanceCommand.Exit, sentResponse ?? throw new InvalidOperationException("The primary did not finish sending its response."));
 }
 
 static void FailsCommandDeliveryWithoutPrimaryPipe()
