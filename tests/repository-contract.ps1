@@ -312,7 +312,7 @@ $publicContractDocuments = [ordered]@{
         '## Installed layout',
         '## Commands',
         '## Status and exit codes',
-        '## Start with Windows',
+        '## Start with Codex',
         '## Updates',
         '## Codex CLI configuration',
         '## Display and controls',
