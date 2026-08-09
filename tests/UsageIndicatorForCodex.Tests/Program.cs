@@ -147,6 +147,7 @@ var checks = new (string Name, Action Run)[]
     ("accepts exe and cmd CLI overrides", AcceptsExeAndCmdCliOverrides),
     ("rejects relative and unsupported CLI overrides", RejectsInvalidCliOverrides),
     ("resolves native exe candidates before cmd candidates", ResolvesNativeExeBeforeCmdCandidates),
+    ("discovers Codex Desktop runtime candidates newest first", DiscoversCodexDesktopRuntimeCandidatesNewestFirst),
     ("falls through an unlaunchable automatic exe to cmd", FallsThroughUnlaunchableAutomaticExe),
     ("does not fall through after an explicit launcher fails", DoesNotFallThroughAfterExplicitLauncherFailure),
     ("does not fall through after a started app-server RPC failure", DoesNotFallThroughAfterStartedRpcFailure),
@@ -1832,6 +1833,43 @@ static void ResolvesNativeExeBeforeCmdCandidates()
         AssertEqual(exePath, paths[0]);
         AssertEqual(appDataCmdPath, paths[1]);
         AssertEqual(pathCmdPath, paths[2]);
+    });
+}
+
+static void DiscoversCodexDesktopRuntimeCandidatesNewestFirst()
+{
+    WithTemporaryDirectory("Codex Desktop Runtime Discovery", directory =>
+    {
+        var appDataDirectory = Path.Combine(directory, "appdata");
+        var localAppDataDirectory = Path.Combine(directory, "localappdata");
+        var pathDirectory = Path.Combine(directory, "path");
+        var binDirectory = Path.Combine(localAppDataDirectory, "OpenAI", "Codex", "bin");
+        var olderDirectory = Path.Combine(binDirectory, "older");
+        var newerDirectory = Path.Combine(binDirectory, "newer");
+        Directory.CreateDirectory(Path.Combine(appDataDirectory, "npm"));
+        Directory.CreateDirectory(pathDirectory);
+        Directory.CreateDirectory(olderDirectory);
+        Directory.CreateDirectory(newerDirectory);
+
+        var olderCli = Path.Combine(olderDirectory, "codex.exe");
+        var newerCli = Path.Combine(newerDirectory, "codex.exe");
+        var pathCli = Path.Combine(pathDirectory, "codex.exe");
+        File.WriteAllText(olderCli, "not an executable");
+        File.WriteAllText(newerCli, "not an executable");
+        File.WriteAllText(pathCli, "not an executable");
+        File.SetLastWriteTimeUtc(olderCli, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(newerCli, new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var paths = CodexCliAppServerReader.ResolveCliPaths(
+            null,
+            pathDirectory,
+            appDataDirectory,
+            localAppDataDirectory);
+
+        AssertEqual(3, paths.Count);
+        AssertEqual(newerCli, paths[0]);
+        AssertEqual(olderCli, paths[1]);
+        AssertEqual(pathCli, paths[2]);
     });
 }
 

@@ -17,9 +17,11 @@ owner publishes one.
 
 ## Credential and process boundary
 
-Usage Indicator for Codex relies on authentication already managed by a
-separately installed local Codex CLI. The companion starts only the selected
-`.exe` or `.cmd` launcher with `app-server --stdio` and sends:
+Usage Indicator for Codex relies on authentication already managed by a local
+Codex CLI. The selected launcher may be a separately installed CLI or an
+accessible Codex Desktop runtime below `%LOCALAPPDATA%\OpenAI\Codex\bin`; the
+signed WindowsApps package is never opened or modified. The companion starts
+only the selected `.exe` or `.cmd` launcher with `app-server --stdio` and sends:
 
 - `initialize`;
 - `account/read` with `refreshToken: false`; and

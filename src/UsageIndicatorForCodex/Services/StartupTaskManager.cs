@@ -365,6 +365,14 @@ internal interface IStartupTaskScheduler
 
 internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
 {
+    private const string CodexLaunchEventSubscription =
+        "<QueryList><Query Id=\"0\" Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
+        + "<Select Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
+        + "*[System[Provider[@Name='Microsoft-Windows-AppModel-Runtime'] and EventID=201]] "
+        + "and *[EventData[Data[@Name='ApplicationName']='OpenAI.Codex_2p2nqsd0c76g0!App' "
+        + "and Data[@Name='Message']='[LaunchProcess]']]"
+        + "</Select></Query></QueryList>";
+
     private readonly dynamic _service;
     private readonly dynamic _root;
 
@@ -418,10 +426,11 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
         StartupTaskRegistrationMode mode)
     {
         dynamic definition = _service.NewTask(0);
-        definition.RegistrationInfo.Description = "Shows the Usage Indicator for Codex companion.";
+        definition.RegistrationInfo.Description =
+            "Starts Usage Indicator only when the Codex desktop app launches.";
         definition.Settings.Enabled = true;
         definition.Settings.Hidden = true;
-        definition.Settings.StartWhenAvailable = true;
+        definition.Settings.StartWhenAvailable = false;
         definition.Settings.DisallowStartIfOnBatteries = false;
         definition.Settings.StopIfGoingOnBatteries = false;
         definition.Settings.ExecutionTimeLimit = configuration.ExecutionTimeLimit;
@@ -430,9 +439,9 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
         definition.Principal.UserId = configuration.UserId;
         definition.Principal.LogonType = 3; // TASK_LOGON_INTERACTIVE_TOKEN
 
-        dynamic trigger = definition.Triggers.Create(9); // TASK_TRIGGER_LOGON
+        dynamic trigger = definition.Triggers.Create(0); // TASK_TRIGGER_EVENT
         trigger.Enabled = true;
-        trigger.UserId = configuration.UserId;
+        trigger.Subscription = CodexLaunchEventSubscription;
 
         dynamic action = definition.Actions.Create(0); // TASK_ACTION_EXEC
         action.Path = executablePath;

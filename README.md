@@ -7,10 +7,11 @@ most restrictive active Codex usage limit over a Codex Desktop title bar. It
 uses the Desktop window only for placement and does not modify the signed Codex
 Desktop installation.
 
-Usage comes from the ChatGPT-authenticated account in a separately installed
-local Codex CLI. Codex Desktop is not the usage or identity source. If Desktop
-and CLI use different accounts, the displayed usage can differ from the account
-visible in Desktop.
+Usage comes from a ChatGPT-authenticated local Codex CLI. In addition to ordinary
+CLI installations, the Windows build can reuse an accessible Codex Desktop
+runtime under `%LOCALAPPDATA%\OpenAI\Codex\bin`. The signed WindowsApps package
+is never opened or modified. If multiple CLIs use different accounts, the
+displayed usage can differ from the account visible in Desktop.
 
 ![Usage Indicator for Codex attached to the Codex Desktop title bar](docs/images/usage-indicator-context.png)
 
@@ -195,19 +196,21 @@ startup: enabled|disabled|unrecognized
 An unrecognized startup state is an ownership warning, not an inspection
 failure. The application refuses to mutate the foreign task.
 
-## Start with Windows
+## Start with Codex
 
-Enable current-user logon startup explicitly:
+Enable current-user Codex-linked startup explicitly:
 
 ```powershell
 usage-indicator enable-startup
 ```
 
 This creates or updates the current user's `UsageIndicatorForCodex` Task
-Scheduler logon task. The task launches the internal GUI in background mode,
-using `UsageIndicatorForCodex.Gui.exe --background`, has no execution-time
-limit, and retries a crash up to three times at one-minute intervals. This is
-an internal scheduled action, not a public command.
+Scheduler event task. It listens for the Windows AppModel Runtime launch event
+for `OpenAI.Codex_2p2nqsd0c76g0!App`, so signing in to Windows alone does not
+start the companion. When Codex launches, the task launches the internal GUI in
+background mode using `UsageIndicatorForCodex.Gui.exe --background`, has no
+execution-time limit, and retries a crash up to three times at one-minute
+intervals. This is an internal scheduled action, not a public command.
 
 For internal upgrade compatibility, ownership inspection also recognizes a
 previous canonical task whose action is the exact sibling
@@ -295,9 +298,14 @@ restart requirement. Abandoned mutexes are recovered safely.
 
 Without an override, the companion tries:
 
-1. a native `codex.exe` on `PATH`;
-2. `%APPDATA%\npm\codex.cmd`;
-3. another `codex.cmd` on `PATH`.
+1. accessible Codex Desktop runtime copies under
+   `%LOCALAPPDATA%\OpenAI\Codex\bin\<version>\codex.exe`, newest first.
+2. a native `codex.exe` on `PATH`;
+3. `%APPDATA%\npm\codex.cmd`;
+4. another `codex.cmd` on `PATH`.
+
+The Desktop fallback is discovered on every refresh, so a version-directory
+change after a Codex Desktop update does not require a hardcoded path.
 
 To select a trusted installation for the current shell:
 

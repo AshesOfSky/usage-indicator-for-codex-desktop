@@ -32,7 +32,8 @@ public sealed class CodexCliAppServerReader
         _cliPaths = ResolveCliPaths(
             configuredPath,
             Environment.GetEnvironmentVariable("PATH"),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         _isConfiguredPath = !string.IsNullOrWhiteSpace(configuredPath);
         _codexHome = codexHome;
         _timeout = TimeSpan.FromSeconds(20);
@@ -44,11 +45,16 @@ public sealed class CodexCliAppServerReader
         var cliPaths = ResolveCliPaths(
             configuredPath,
             Environment.GetEnvironmentVariable("PATH"),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         return cliPaths.FirstOrDefault() ?? throw new InvalidOperationException("No Codex CLI launcher could be found.");
     }
 
-    internal static IReadOnlyList<string> ResolveCliPaths(string? configuredPath, string? path, string appDataPath)
+    internal static IReadOnlyList<string> ResolveCliPaths(
+        string? configuredPath,
+        string? path,
+        string appDataPath,
+        string? localAppDataPath = null)
     {
         if (!string.IsNullOrWhiteSpace(configuredPath))
         {
@@ -57,6 +63,7 @@ public sealed class CodexCliAppServerReader
 
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddCodexDesktopRuntimeCandidates(paths, seen, localAppDataPath);
         AddPathCandidates(paths, seen, path, "codex.exe");
         AddCandidate(paths, seen, Path.Combine(appDataPath, "npm", "codex.cmd"));
         AddPathCandidates(paths, seen, path, "codex.cmd");
@@ -203,6 +210,39 @@ public sealed class CodexCliAppServerReader
             {
                 // Ignore malformed PATH entries and continue checking the remaining entries.
             }
+        }
+    }
+
+    private static void AddCodexDesktopRuntimeCandidates(
+        ICollection<string> paths,
+        ISet<string> seen,
+        string? localAppDataPath)
+    {
+        if (string.IsNullOrWhiteSpace(localAppDataPath))
+        {
+            return;
+        }
+
+        var binRoot = Path.Combine(localAppDataPath, "OpenAI", "Codex", "bin");
+        try
+        {
+            var candidates = Directory
+                .EnumerateDirectories(binRoot)
+                .Select(directory => Path.Combine(directory, "codex.exe"))
+                .Where(File.Exists)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ThenBy(candidate => candidate, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var candidate in candidates)
+            {
+                AddCandidate(paths, seen, candidate);
+            }
+
+            AddCandidate(paths, seen, Path.Combine(binRoot, "codex.exe"));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Desktop runtime discovery is a best-effort automatic fallback.
         }
     }
 
