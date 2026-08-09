@@ -1,6 +1,6 @@
 # Usage Indicator for Codex
 
-[![CI](https://github.com/mursyidd/usage-indicator-for-codex/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mursyidd/usage-indicator-for-codex/actions/workflows/ci.yml) [![Latest Release](https://img.shields.io/github/v/release/mursyidd/usage-indicator-for-codex?display_name=tag&sort=semver)](https://github.com/mursyidd/usage-indicator-for-codex/releases/latest) [![License: MIT](https://img.shields.io/github/license/mursyidd/usage-indicator-for-codex)](LICENSE)
+[![CI](https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/actions/workflows/ci.yml) [![Latest Release](https://img.shields.io/github/v/release/AshesOfSky/usage-indicator-for-codex-desktop?display_name=tag&sort=semver)](https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/releases/latest) [![License: MIT](https://img.shields.io/github/license/AshesOfSky/usage-indicator-for-codex-desktop)](LICENSE)
 
 Usage Indicator for Codex is an independent Windows companion that displays the
 most restrictive active Codex usage limit over a Codex Desktop title bar. It
@@ -153,6 +153,7 @@ Commands are case-sensitive and accept exactly one verb. Running
 usage-indicator start             Start the GUI and return immediately
 usage-indicator stop              Stop the canonical running instance
 usage-indicator status            Inspect running, indicator, credit, and startup state
+usage-indicator diagnose          Probe Desktop identity, startup, source, and app-server health
 usage-indicator version           Print the product version
 usage-indicator check-update      Report whether a stable update is available
 usage-indicator update            Verify, install, and validate a stable update
@@ -196,6 +197,14 @@ startup: enabled|disabled|unrecognized
 An unrecognized startup state is an ownership warning, not an inspection
 failure. The application refuses to mutate the foreign task.
 
+`usage-indicator diagnose` performs a fresh, read-only usage probe and prints a
+stable, non-localized report covering product version, discovered Desktop
+identity, window presence, startup inspection, source preference, selected
+source/path, app-server status, and a controlled failure stage/category. It
+exits `0` when the usage probe succeeds and `1` when it fails. Paths below the
+ordinary user profile roots are rendered with `%LOCALAPPDATA%`, `%APPDATA%`, or
+`%USERPROFILE%`; the report excludes account identifiers and raw responses.
+
 ## Start with Codex
 
 Enable current-user Codex-linked startup explicitly:
@@ -206,11 +215,16 @@ usage-indicator enable-startup
 
 This creates or updates the current user's `UsageIndicatorForCodex` Task
 Scheduler event task. It listens for the Windows AppModel Runtime launch event
-for `OpenAI.Codex_2p2nqsd0c76g0!App`, so signing in to Windows alone does not
-start the companion. When Codex launches, the task launches the internal GUI in
+for the AppUserModelId discovered from the current user's installed
+`OpenAI.Codex` package. The stable `OpenAI.Codex_2p2nqsd0c76g0!App` identity is
+kept as a compatibility fallback. Signing in to Windows alone does not start
+the companion. When Codex launches, the task launches the internal GUI in
 background mode using `UsageIndicatorForCodex.Gui.exe --background`, has no
 execution-time limit, and retries a crash up to three times at one-minute
 intervals. This is an internal scheduled action, not a public command.
+
+After all eligible Codex windows have remained closed for one minute, the
+companion exits normally. A later Codex launch event starts it again.
 
 For internal upgrade compatibility, ownership inspection also recognizes a
 previous canonical task whose action is the exact sibling
@@ -231,7 +245,7 @@ They preserve foreign canonical tasks and preserve a legacy task named
 Mixed owned and foreign inventories remove owned entries, preserve foreign
 entries, and report an ownership collision.
 
-The installer includes an optional **Start with Windows** checkbox. It is
+The installer includes an optional **Start with Codex** checkbox. It is
 unchecked on a fresh installation. On upgrade, the installer initializes it
 from a successful installed-CLI status inspection. If status is
 `startup: unrecognized`, the checkbox is unchecked and disabled, a collision
@@ -245,6 +259,11 @@ explicitly changes the checkbox.
 
 `usage-indicator check-update` queries the latest stable GitHub Release and
 reports availability without downloading or installing anything.
+
+The updater is intentionally credential-free and therefore requires a publicly
+readable repository and stable release. A private repository or repository with
+no stable release fails with a clear message; the application never requests or
+stores a GitHub token.
 
 `usage-indicator update` is explicit:
 
@@ -296,7 +315,11 @@ restart requirement. Abandoned mutexes are recovered safely.
 
 ## Codex CLI configuration
 
-Without an override, the companion tries:
+`CODEX_USAGE_SOURCE` controls automatic source selection. Accepted values are
+`auto`, `desktop`, and `path`; values are case-insensitive. Missing means
+`auto`. An unsupported value fails closed to `Usage unavailable`.
+
+In `auto` mode, without a `CODEX_CLI_PATH` override, the companion tries:
 
 1. accessible Codex Desktop runtime copies under
    `%LOCALAPPDATA%\OpenAI\Codex\bin\<version>\codex.exe`, newest first.
@@ -306,6 +329,22 @@ Without an override, the companion tries:
 
 The Desktop fallback is discovered on every refresh, so a version-directory
 change after a Codex Desktop update does not require a hardcoded path.
+
+To use only the accessible Codex Desktop runtime:
+
+```powershell
+[Environment]::SetEnvironmentVariable('CODEX_USAGE_SOURCE', 'desktop', 'User')
+```
+
+To use only ordinary PATH and npm CLI candidates:
+
+```powershell
+[Environment]::SetEnvironmentVariable('CODEX_USAGE_SOURCE', 'path', 'User')
+```
+
+Open a new terminal and restart the companion after changing a user environment
+variable. `CODEX_CLI_PATH` remains authoritative when set and therefore takes
+precedence over `CODEX_USAGE_SOURCE`.
 
 To select a trusted installation for the current shell:
 
@@ -361,7 +400,9 @@ responses fail closed to `Usage unavailable`.
   provide the optional detail. Width pressure removes this segment before the
   ordinary Full layout falls back to Narrow.
 - The overlay hides when no eligible Codex Desktop window is visible, while its
-  window is minimized, or when the title bar is too narrow.
+  window is minimized, or when the title bar is too narrow. If Codex remains
+  closed for one minute, the companion exits and waits for the next Codex launch
+  event.
 - `Ctrl+Alt+U` enables or disables the overlay without changing Codex.
 
 Per-user settings are stored at:
@@ -418,7 +459,21 @@ instead of ChatGPT authentication, a `CODEX_CLI_PATH` that points to a missing,
 obsolete, unsupported, or incompatible file, a selected CLI that cannot launch,
 an incompatible or malformed CLI response, or failed network or account access.
 
-Inspect the local CLI and companion status:
+Run the privacy-safe diagnostic first:
+
+```powershell
+usage-indicator diagnose
+```
+
+It reports the discovered Codex package identity, whether a Codex window is
+present, startup inspection, the selected source category and redacted path,
+the app-server result, and a controlled failure stage/category. It never prints
+tokens, cookies, account identifiers, or raw app-server responses. A successful
+usage probe exits `0`; an unsuccessful probe exits `1` after printing the
+report.
+
+Inspect ordinary PATH candidates and companion status when the diagnostic says
+the selected source is a PATH or npm candidate:
 
 ```powershell
 Get-Command codex -All
@@ -438,6 +493,8 @@ Inspect overrides with:
 ```powershell
 $env:CODEX_CLI_PATH
 [Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'User')
+$env:CODEX_USAGE_SOURCE
+[Environment]::GetEnvironmentVariable('CODEX_USAGE_SOURCE', 'User')
 ```
 
 Clicking `Usage unavailable` retries. Do not provide tokens, API keys,
@@ -446,11 +503,11 @@ problem.
 
 ### Displayed usage belongs to another account
 
-Codex Desktop is used only for overlay placement. Usage and account identity
-come from the separately installed Codex CLI. Codex Desktop and Codex CLI can
-use different ChatGPT accounts, and the companion does not automatically
-correlate those identities. Verify the account authenticated in the local Codex
-CLI; the application cannot read Codex Desktop identity.
+Codex Desktop is used for overlay placement and, in the default automatic mode,
+its accessible runtime is the first usage-source candidate. An explicit
+`CODEX_CLI_PATH` remains authoritative. Different runtimes can use different
+ChatGPT accounts, and the companion does not automatically correlate those
+identities.
 
 ### The indicator is not visible
 

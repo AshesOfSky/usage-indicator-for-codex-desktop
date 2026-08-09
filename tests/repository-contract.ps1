@@ -94,7 +94,7 @@ if ($RequirePreservedLocalFiles -or $stagedSuperpowersDeletions.Count -gt 0) {
 
 . $metadataScript
 $metadata = Get-UsageIndicatorProductMetadata -RepositoryRoot $repositoryRoot
-if ($metadata.Version -cne '0.2.2') {
+if ($metadata.Version -cne '0.3.0') {
     throw "Unexpected product version: $($metadata.Version)"
 }
 
@@ -108,11 +108,11 @@ if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
     throw "Canonical release notes file is empty: $releaseNotesPath"
 }
 $expectedReleaseComparison =
-    'https://github.com/mursyidd/usage-indicator-for-codex/compare/v0.2.1...v0.2.2'
+    'https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/compare/21ff2e6...v0.3.0'
 $releaseComparisons = @(
     [regex]::Matches(
         $releaseNotes,
-        'https://github\.com/mursyidd/usage-indicator-for-codex/compare/v[^)\s]+') |
+        'https://github\.com/AshesOfSky/usage-indicator-for-codex-desktop/compare/[^)\s]+') |
         ForEach-Object Value
 )
 if ($releaseComparisons.Count -ne 1 -or
@@ -182,17 +182,17 @@ $badgeArea = $readme.Substring(
     $readmeIntroductionIndex - $badgeAreaStart)
 $badgeContracts = [ordered]@{
     'CI' = [pscustomobject]@{
-        Source = 'https://github\.com/mursyidd/usage-indicator-for-codex/actions/workflows/ci\.yml/badge\.svg\?[^)\s\r\n]*'
-        Destination = 'https://github\.com/mursyidd/usage-indicator-for-codex/actions/workflows/ci\.yml(?=\s*\))'
+        Source = 'https://github\.com/AshesOfSky/usage-indicator-for-codex-desktop/actions/workflows/ci\.yml/badge\.svg\?[^)\s\r\n]*'
+        Destination = 'https://github\.com/AshesOfSky/usage-indicator-for-codex-desktop/actions/workflows/ci\.yml(?=\s*\))'
         RequiredSourceFragment = 'branch=master'
     }
     'Latest Release' = [pscustomobject]@{
-        Source = 'https://img\.shields\.io/github/v/release/mursyidd/usage-indicator-for-codex(?:\?[^)\s\r\n]*)?'
-        Destination = 'https://github\.com/mursyidd/usage-indicator-for-codex/releases/latest(?=\s*\))'
+        Source = 'https://img\.shields\.io/github/v/release/AshesOfSky/usage-indicator-for-codex-desktop(?:\?[^)\s\r\n]*)?'
+        Destination = 'https://github\.com/AshesOfSky/usage-indicator-for-codex-desktop/releases/latest(?=\s*\))'
         RequiredSourceFragment = $null
     }
     'MIT licence' = [pscustomobject]@{
-        Source = 'https://img\.shields\.io/github/license/mursyidd/usage-indicator-for-codex(?:\?[^)\s\r\n]*)?'
+        Source = 'https://img\.shields\.io/github/license/AshesOfSky/usage-indicator-for-codex-desktop(?:\?[^)\s\r\n]*)?'
         Destination = '(?<![A-Za-z0-9_./-])(?:\./)?LICENSE(?=\s*\))'
         RequiredSourceFragment = $null
     }
@@ -262,6 +262,7 @@ $requiredCommands = @(
     'start',
     'stop',
     'status',
+    'diagnose',
     'version',
     'check-update',
     'update',
@@ -482,8 +483,8 @@ foreach ($issueTemplatePath in @($bugReportPath, $featureRequestPath, $issueConf
 $issueConfig = Get-Content -LiteralPath $issueConfigPath -Raw
 foreach ($requiredIssueConfigFragment in @(
     'blank_issues_enabled: false',
-    'https://github.com/mursyidd/usage-indicator-for-codex/security/policy',
-    'https://github.com/mursyidd/usage-indicator-for-codex#troubleshooting'
+    'https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/security/policy',
+    'https://github.com/AshesOfSky/usage-indicator-for-codex-desktop#troubleshooting'
 )) {
     if ($issueConfig.IndexOf($requiredIssueConfigFragment, [StringComparison]::Ordinal) -lt 0) {
         throw "Issue chooser is missing required configuration: $requiredIssueConfigFragment"

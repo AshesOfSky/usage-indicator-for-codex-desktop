@@ -10,6 +10,7 @@ internal enum CommandLineAction
     Run,
     Stop,
     Status,
+    Diagnose,
     Version,
     CheckUpdate,
     Update,
@@ -30,6 +31,7 @@ internal sealed record CommandLineOptions(CommandLineAction Action, int ExitCode
           usage-indicator start
           usage-indicator stop
           usage-indicator status
+          usage-indicator diagnose
           usage-indicator version
           usage-indicator check-update
           usage-indicator update
@@ -62,6 +64,7 @@ internal sealed record CommandLineOptions(CommandLineAction Action, int ExitCode
             "start" or "--background" => new CommandLineOptions(CommandLineAction.Run, 0, string.Empty),
             "stop" => new CommandLineOptions(CommandLineAction.Stop, 0, string.Empty),
             "status" => new CommandLineOptions(CommandLineAction.Status, 0, string.Empty),
+            "diagnose" => new CommandLineOptions(CommandLineAction.Diagnose, 0, string.Empty),
             "version" => new CommandLineOptions(CommandLineAction.Version, 0, string.Empty),
             "check-update" => new CommandLineOptions(CommandLineAction.CheckUpdate, 0, string.Empty),
             "update" => new CommandLineOptions(CommandLineAction.Update, 0, string.Empty),

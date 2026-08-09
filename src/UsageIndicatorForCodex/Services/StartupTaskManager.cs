@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 
 namespace UsageIndicatorForCodex.Services;
 
@@ -95,10 +96,19 @@ public static class StartupTaskManager
         return true;
     }
 
-    internal static StartupTaskConfiguration CreateConfiguration(string userId)
+    internal static StartupTaskConfiguration CreateConfiguration(
+        string userId,
+        CodexDesktopIdentity? desktopIdentity = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        return new StartupTaskConfiguration(userId, "--background", 3, "PT1M", "PT0S");
+        var identity = desktopIdentity ?? CodexDesktopIdentity.Discover();
+        return new StartupTaskConfiguration(
+            userId,
+            "--background",
+            3,
+            "PT1M",
+            "PT0S",
+            identity.PrimaryAppUserModelId);
     }
 
     internal static StartupTaskState Inspect(string executablePath) =>
@@ -365,14 +375,6 @@ internal interface IStartupTaskScheduler
 
 internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
 {
-    private const string CodexLaunchEventSubscription =
-        "<QueryList><Query Id=\"0\" Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
-        + "<Select Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
-        + "*[System[Provider[@Name='Microsoft-Windows-AppModel-Runtime'] and EventID=201]] "
-        + "and *[EventData[Data[@Name='ApplicationName']='OpenAI.Codex_2p2nqsd0c76g0!App' "
-        + "and Data[@Name='Message']='[LaunchProcess]']]"
-        + "</Select></Query></QueryList>";
-
     private readonly dynamic _service;
     private readonly dynamic _root;
 
@@ -441,7 +443,8 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
 
         dynamic trigger = definition.Triggers.Create(0); // TASK_TRIGGER_EVENT
         trigger.Enabled = true;
-        trigger.Subscription = CodexLaunchEventSubscription;
+        trigger.Subscription = CreateCodexLaunchEventSubscription(
+            configuration.AppUserModelId);
 
         dynamic action = definition.Actions.Create(0); // TASK_ACTION_EXEC
         action.Path = executablePath;
@@ -458,6 +461,26 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
     }
 
     public void Delete(string taskName) => _root.DeleteTask(taskName, 0);
+
+    internal static string CreateCodexLaunchEventSubscription(string appUserModelId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(appUserModelId);
+        if (!Regex.IsMatch(
+            appUserModelId,
+            "^[A-Za-z0-9._-]+![A-Za-z0-9._-]+$",
+            RegexOptions.CultureInvariant))
+        {
+            throw new InvalidOperationException(
+                "The discovered Codex AppUserModelId is not safe for an event subscription.");
+        }
+
+        return "<QueryList><Query Id=\"0\" Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
+            + "<Select Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
+            + "*[System[Provider[@Name='Microsoft-Windows-AppModel-Runtime'] and EventID=201]] "
+            + $"and *[EventData[Data[@Name='ApplicationName']='{appUserModelId}' "
+            + "and Data[@Name='Message']='[LaunchProcess]']]"
+            + "</Select></Query></QueryList>";
+    }
 }
 
 internal sealed record StartupTaskConfiguration(
@@ -465,7 +488,8 @@ internal sealed record StartupTaskConfiguration(
     string Arguments,
     int RestartCount,
     string RestartInterval,
-    string ExecutionTimeLimit);
+    string ExecutionTimeLimit,
+    string AppUserModelId);
 
 internal sealed record StartupTaskInfo(
     string ExecutablePath,

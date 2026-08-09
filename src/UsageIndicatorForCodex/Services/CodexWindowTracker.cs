@@ -21,7 +21,7 @@ internal sealed class CodexWindowChangedEventArgs(nint? windowHandle, CodexWindo
 
 internal sealed class CodexWindowTracker : IDisposable
 {
-    internal const string CodexPackageFamilyName = "OpenAI.Codex_2p2nqsd0c76g0";
+    internal const string CodexPackageFamilyName = CodexDesktopIdentity.DefaultPackageFamilyName;
     private static readonly IReadOnlyList<uint> EventTypes = Array.AsReadOnly(new[]
     {
         NativeMethods.EventSystemForeground,
@@ -33,13 +33,30 @@ internal sealed class CodexWindowTracker : IDisposable
         NativeMethods.EventObjectLocationChange
     });
     private readonly NativeMethods.WinEventDelegate _callback;
+    private readonly IReadOnlySet<string> _packageFamilyNames;
     private readonly List<nint> _hooks = [];
     private nint _attachedWindow;
     private bool _attachedWindowIsMinimized;
     private bool _disposed;
 
     public CodexWindowTracker()
+        : this(CodexDesktopIdentity.Discover().PackageFamilyNames)
     {
+    }
+
+    internal CodexWindowTracker(IEnumerable<string> packageFamilyNames)
+    {
+        ArgumentNullException.ThrowIfNull(packageFamilyNames);
+        _packageFamilyNames = new HashSet<string>(
+            packageFamilyNames,
+            StringComparer.OrdinalIgnoreCase);
+        if (_packageFamilyNames.Count == 0)
+        {
+            throw new ArgumentException(
+                "At least one Codex package family name is required.",
+                nameof(packageFamilyNames));
+        }
+
         _callback = OnWindowEvent;
     }
 
@@ -67,6 +84,9 @@ internal sealed class CodexWindowTracker : IDisposable
     }
 
     public bool TryGetWindowRect(nint windowHandle, out NativeMethods.Rect rect) => NativeMethods.GetWindowRect(windowHandle, out rect);
+
+    internal bool HasVisibleWindowIncludingMinimized() =>
+        FindMostRecentlyActiveCodexWindow(includeMinimized: true) != 0;
 
     private void OnWindowEvent(nint hook, uint eventType, nint hwnd, int idObject, int idChild, uint eventThread, uint eventTime)
     {
@@ -99,6 +119,19 @@ internal sealed class CodexWindowTracker : IDisposable
             _attachedWindow = 0;
             _attachedWindowIsMinimized = false;
             Publish(CodexWindowChange.Detached, null);
+            return;
+        }
+
+        if (ShouldEvaluateShownWindow(
+                _attachedWindow,
+                eventType,
+                idObject,
+                idChild)
+            && IsEligibleCodexWindow(hwnd))
+        {
+            _attachedWindow = hwnd;
+            _attachedWindowIsMinimized = false;
+            Publish(CodexWindowChange.Attached, _attachedWindow);
             return;
         }
 
@@ -207,7 +240,20 @@ internal sealed class CodexWindowTracker : IDisposable
         && idObject == NativeMethods.ObjIdWindow
         && idChild == 0;
 
-    private static nint FindMostRecentlyActiveEligibleWindow()
+    internal static bool ShouldEvaluateShownWindow(
+        nint attachedWindow,
+        uint eventType,
+        int idObject,
+        int idChild) =>
+        attachedWindow == 0
+        && eventType == NativeMethods.EventObjectShow
+        && idObject == NativeMethods.ObjIdWindow
+        && idChild == 0;
+
+    private nint FindMostRecentlyActiveEligibleWindow() =>
+        FindMostRecentlyActiveCodexWindow(includeMinimized: false);
+
+    private nint FindMostRecentlyActiveCodexWindow(bool includeMinimized)
     {
         var windows = new List<nint>();
         var callback = new NativeMethods.EnumWindowsProc((window, _) =>
@@ -216,19 +262,33 @@ internal sealed class CodexWindowTracker : IDisposable
             return true;
         });
         NativeMethods.EnumWindows(callback, 0);
-        return SelectInitialAttachedWindow(windows, IsEligibleCodexWindow);
+        return SelectInitialAttachedWindow(
+            windows,
+            window => IsCodexWindow(window, includeMinimized));
     }
 
-    internal static bool IsCodexDesktopMainWindow(string processName, string packageFamilyName, string windowTitle, nint extendedWindowStyle) =>
+    internal static bool IsCodexDesktopMainWindow(
+        string processName,
+        string packageFamilyName,
+        string windowTitle,
+        nint extendedWindowStyle,
+        IEnumerable<string>? packageFamilyNames = null) =>
         (extendedWindowStyle & NativeMethods.WsExToolWindow) == 0
         && string.Equals(processName, "ChatGPT", StringComparison.OrdinalIgnoreCase)
-        && string.Equals(packageFamilyName, CodexPackageFamilyName, StringComparison.OrdinalIgnoreCase)
+        && (packageFamilyNames ?? [CodexPackageFamilyName]).Contains(
+            packageFamilyName,
+            StringComparer.OrdinalIgnoreCase)
         && (string.Equals(windowTitle, "Codex", StringComparison.Ordinal)
             || string.Equals(windowTitle, "ChatGPT", StringComparison.Ordinal));
 
-    private static bool IsEligibleCodexWindow(nint hwnd)
+    private bool IsEligibleCodexWindow(nint hwnd) =>
+        IsCodexWindow(hwnd, includeMinimized: false);
+
+    private bool IsCodexWindow(nint hwnd, bool includeMinimized)
     {
-        if (hwnd == 0 || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
+        if (hwnd == 0
+            || !NativeMethods.IsWindowVisible(hwnd)
+            || (!includeMinimized && NativeMethods.IsIconic(hwnd)))
         {
             return false;
         }
@@ -247,7 +307,8 @@ internal sealed class CodexWindowTracker : IDisposable
                     process.ProcessName,
                     packageFamilyName,
                     NativeMethods.ReadWindowText(hwnd),
-                    NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle));
+                    NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle),
+                    _packageFamilyNames);
         }
         catch (ArgumentException)
         {

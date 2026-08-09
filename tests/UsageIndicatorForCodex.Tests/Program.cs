@@ -109,6 +109,7 @@ var checks = new (string Name, Action Run)[]
     ("keeps update execution outside WPF and parses the private host contract strictly", DefinesStandaloneUpdateBoundary),
     ("selects stable updates and exact release assets", SelectsStableUpdatesAndExactAssets),
     ("checks for updates without downloading assets", ChecksForUpdatesWithoutDownloadingAssets),
+    ("explains private or unpublished update repositories", ExplainsPrivateOrUnpublishedUpdateRepository),
     ("downloads only checksum-verified installers", DownloadsOnlyChecksumVerifiedInstallers),
     ("rejects invalid update checksums and repository URLs", RejectsInvalidUpdatesAndRepositoryUrls),
     ("rejects concurrent updates before update work begins", RejectsConcurrentUpdatesBeforeWork),
@@ -134,6 +135,7 @@ var checks = new (string Name, Action Run)[]
     ("ignores overlay location events while tracking the attached Codex window", IgnoresOverlayLocationEvents),
     ("observes attached Codex windows being hidden", ObservesAttachedWindowHide),
     ("identifies the Codex Desktop window by package identity", IdentifiesCodexDesktopWindow),
+    ("discovers installed Codex package identities without package-file access", DiscoversCodexDesktopIdentity),
     ("rejects Codex companion tool windows", RejectsCodexCompanionToolWindows),
     ("selects the most recently active Codex window on startup", SelectsInitialAttachedWindow),
     ("rejects expired-only usage windows", RejectsExpiredWindows),
@@ -148,6 +150,8 @@ var checks = new (string Name, Action Run)[]
     ("rejects relative and unsupported CLI overrides", RejectsInvalidCliOverrides),
     ("resolves native exe candidates before cmd candidates", ResolvesNativeExeBeforeCmdCandidates),
     ("discovers Codex Desktop runtime candidates newest first", DiscoversCodexDesktopRuntimeCandidatesNewestFirst),
+    ("selects Desktop and PATH usage sources explicitly", SelectsUsageSourcesExplicitly),
+    ("formats privacy-safe usage diagnostics", FormatsPrivacySafeUsageDiagnostics),
     ("falls through an unlaunchable automatic exe to cmd", FallsThroughUnlaunchableAutomaticExe),
     ("does not fall through after an explicit launcher fails", DoesNotFallThroughAfterExplicitLauncherFailure),
     ("does not fall through after a started app-server RPC failure", DoesNotFallThroughAfterStartedRpcFailure),
@@ -167,6 +171,8 @@ var checks = new (string Name, Action Run)[]
     ("enables production live usage for the configured CLI account", ProductionProviderIsEnabled),
     ("enables production startup installation", StartupInstallationIsEnabled),
     ("scopes production startup to the installing user", ScopesStartupToInstallingUser),
+    ("builds a safe launch-event subscription for the discovered Codex identity", BuildsCodexLaunchEventSubscription),
+    ("exits only after Codex remains absent", ExitsOnlyAfterCodexRemainsAbsent),
     ("recognizes canonical and legacy startup states", RecognizesStartupStates),
     ("recognizes launcher-backed canonical startup states", RecognizesLauncherBackedCanonicalStartupStates),
     ("reports foreign startup task collisions as unrecognized", ReportsStartupCollisionsAsUnrecognized),
@@ -249,7 +255,7 @@ static void UsesCanonicalAssemblyIdentities()
 
 static void UsesAuthoritativeProductVersion()
 {
-    AssertEqual("0.2.2", ProductInfo.Version);
+    AssertEqual("0.3.0", ProductInfo.Version);
     AssertEqual(
         ProductInfo.Version,
         typeof(UsageIndicatorForCodex.App).Assembly
@@ -630,6 +636,7 @@ static void ParsesApplicationCommandsStrictly()
           usage-indicator start
           usage-indicator stop
           usage-indicator status
+          usage-indicator diagnose
           usage-indicator version
           usage-indicator check-update
           usage-indicator update
@@ -650,6 +657,7 @@ static void ParsesApplicationCommandsStrictly()
     AssertEqual(CommandLineAction.Run, CommandLineOptions.Parse(["--background"]).Action);
     AssertEqual(CommandLineAction.Stop, CommandLineOptions.Parse(["stop"]).Action);
     AssertEqual(CommandLineAction.Status, CommandLineOptions.Parse(["status"]).Action);
+    AssertEqual(CommandLineAction.Diagnose, CommandLineOptions.Parse(["diagnose"]).Action);
     AssertEqual(CommandLineAction.Version, CommandLineOptions.Parse(["version"]).Action);
     AssertEqual(CommandLineAction.CheckUpdate, CommandLineOptions.Parse(["check-update"]).Action);
     AssertEqual(CommandLineAction.Update, CommandLineOptions.Parse(["update"]).Action);
@@ -881,7 +889,7 @@ static void ChecksForUpdatesWithoutDownloadingAssets()
         AssertEqual(
             "https://api.github.com/repos/example/project/releases/latest",
             request.RequestUri!.AbsoluteUri);
-        return JsonResponse(CreateReleaseJson("0.3.0"));
+        return JsonResponse(CreateReleaseJson("0.4.0"));
     });
     using var client = new HttpClient(handler);
     var result = new ReleaseUpdateClient(
@@ -894,7 +902,30 @@ static void ChecksForUpdatesWithoutDownloadingAssets()
 
     AssertEqual(true, result.IsAvailable);
     AssertEqual(1, handler.Requests.Count);
-    AssertEqual("Update available: 0.3.0 (current 0.2.2).", result.Message);
+    AssertEqual("Update available: 0.4.0 (current 0.3.0).", result.Message);
+}
+
+static void ExplainsPrivateOrUnpublishedUpdateRepository()
+{
+    using var client = new HttpClient(new RecordingHttpMessageHandler(_ =>
+        new HttpResponseMessage(HttpStatusCode.NotFound)));
+    try
+    {
+        _ = new ReleaseUpdateClient(
+                client,
+                "https://github.com/example/private-project",
+                ProductInfo.Version)
+            .CheckAsync(CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+        throw new InvalidOperationException("A missing public release unexpectedly succeeded.");
+    }
+    catch (InvalidOperationException exception)
+    {
+        AssertEqual(true, exception.Message.Contains(
+            "Private GitHub repositories are not supported",
+            StringComparison.Ordinal));
+    }
 }
 
 static void DownloadsOnlyChecksumVerifiedInstallers()
@@ -1582,6 +1613,26 @@ static void IgnoresOverlayLocationEvents()
 static void ObservesAttachedWindowHide()
 {
     AssertEqual(true, CodexWindowTracker.ObservesEvent(UsageIndicatorForCodex.Interop.NativeMethods.EventObjectHide));
+    AssertEqual(true, CodexWindowTracker.ShouldEvaluateShownWindow(
+        0,
+        UsageIndicatorForCodex.Interop.NativeMethods.EventObjectShow,
+        UsageIndicatorForCodex.Interop.NativeMethods.ObjIdWindow,
+        0));
+    AssertEqual(false, CodexWindowTracker.ShouldEvaluateShownWindow(
+        101,
+        UsageIndicatorForCodex.Interop.NativeMethods.EventObjectShow,
+        UsageIndicatorForCodex.Interop.NativeMethods.ObjIdWindow,
+        0));
+    AssertEqual(false, CodexWindowTracker.ShouldEvaluateShownWindow(
+        0,
+        UsageIndicatorForCodex.Interop.NativeMethods.EventObjectShow,
+        1,
+        0));
+    AssertEqual(false, CodexWindowTracker.ShouldEvaluateShownWindow(
+        0,
+        UsageIndicatorForCodex.Interop.NativeMethods.EventObjectShow,
+        UsageIndicatorForCodex.Interop.NativeMethods.ObjIdWindow,
+        1));
 }
 
 static void IdentifiesCodexDesktopWindow()
@@ -1591,6 +1642,37 @@ static void IdentifiesCodexDesktopWindow()
     AssertEqual(false, CodexWindowTracker.IsCodexDesktopMainWindow("ChatGPT", "OpenAI.ChatGPT_2p2nqsd0c76g0", "Codex", 0));
     AssertEqual(false, CodexWindowTracker.IsCodexDesktopMainWindow("ChatGPT", CodexWindowTracker.CodexPackageFamilyName, "Other window", 0));
     AssertEqual(false, CodexWindowTracker.IsCodexDesktopMainWindow("Codex", CodexWindowTracker.CodexPackageFamilyName, "Codex", 0));
+    AssertEqual(true, CodexWindowTracker.IsCodexDesktopMainWindow(
+        "ChatGPT",
+        "OpenAI.CodexPreview_previewpublisher",
+        "Codex",
+        0,
+        ["OpenAI.CodexPreview_previewpublisher"]));
+}
+
+static void DiscoversCodexDesktopIdentity()
+{
+    var identity = CodexDesktopIdentity.FromPackageFullNames(
+    [
+        (
+            "OpenAI.CodexPreview_26.8.9.0_x64__previewpublisher",
+            "Desktop")
+    ]);
+
+    AssertEqual("OpenAI.CodexPreview_previewpublisher", identity.PrimaryPackageFamilyName);
+    AssertEqual("OpenAI.CodexPreview_previewpublisher!Desktop", identity.PrimaryAppUserModelId);
+    AssertEqual(true, CodexDesktopIdentity.TryGetPackageFamilyName(
+        "OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0",
+        out var stableFamily));
+    AssertEqual(CodexDesktopIdentity.DefaultPackageFamilyName, stableFamily);
+    AssertEqual(false, CodexDesktopIdentity.TryGetPackageFamilyName("invalid", out _));
+    AssertEqual(
+        new Version(26, 803, 5235, 0),
+        CodexDesktopIdentity.GetPackageVersion(
+            "OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0"));
+    AssertEqual(
+        new Version(),
+        CodexDesktopIdentity.GetPackageVersion("invalid"));
 }
 
 static void RejectsCodexCompanionToolWindows()
@@ -1878,6 +1960,120 @@ static void DiscoversCodexDesktopRuntimeCandidatesNewestFirst()
     });
 }
 
+static void SelectsUsageSourcesExplicitly()
+{
+    WithTemporaryDirectory("Codex Usage Source Selection", directory =>
+    {
+        var appDataDirectory = Path.Combine(directory, "appdata");
+        var localAppDataDirectory = Path.Combine(directory, "localappdata");
+        var pathDirectory = Path.Combine(directory, "path");
+        var desktopDirectory = Path.Combine(
+            localAppDataDirectory,
+            "OpenAI",
+            "Codex",
+            "bin",
+            "desktop");
+        Directory.CreateDirectory(Path.Combine(appDataDirectory, "npm"));
+        Directory.CreateDirectory(pathDirectory);
+        Directory.CreateDirectory(desktopDirectory);
+
+        var desktopCli = Path.Combine(desktopDirectory, "codex.exe");
+        var pathCli = Path.Combine(pathDirectory, "codex.exe");
+        File.WriteAllText(desktopCli, "not an executable");
+        File.WriteAllText(pathCli, "not an executable");
+
+        var desktop = CodexCliAppServerReader.ResolveCliPaths(
+            null,
+            pathDirectory,
+            appDataDirectory,
+            localAppDataDirectory,
+            "desktop");
+        AssertEqual(1, desktop.Count);
+        AssertEqual(desktopCli, desktop[0]);
+
+        var path = CodexCliAppServerReader.ResolveCliPaths(
+            null,
+            pathDirectory,
+            appDataDirectory,
+            localAppDataDirectory,
+            "path");
+        AssertEqual(1, path.Count);
+        AssertEqual(pathCli, path[0]);
+
+        var automatic = CodexCliAppServerReader.ResolveCliPaths(
+            null,
+            pathDirectory,
+            appDataDirectory,
+            localAppDataDirectory,
+            "auto");
+        AssertEqual(2, automatic.Count);
+        AssertEqual(desktopCli, automatic[0]);
+        AssertEqual(pathCli, automatic[1]);
+
+        AssertEqual(UsageSourcePreference.Desktop, CodexCliAppServerReader.ParseUsageSourcePreference("DESKTOP"));
+        AssertThrows<InvalidOperationException>(() =>
+            CodexCliAppServerReader.ResolveCliPaths(
+                null,
+                pathDirectory,
+                appDataDirectory,
+                localAppDataDirectory,
+                "unsupported"));
+    });
+}
+
+static void FormatsPrivacySafeUsageDiagnostics()
+{
+    WithTemporaryDirectory("Codex Usage Diagnostics", directory =>
+    {
+        var shimPath = CreateFakeServerShim(directory);
+        var success = new CodexCliAppServerReader(shimPath, null, TimeSpan.FromSeconds(5))
+            .DiagnoseAsync(CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+        AssertEqual(true, success.IsSuccessful);
+        AssertEqual("configured", success.SourcePreference);
+        AssertEqual("configured-path", success.SelectedSource);
+        AssertEqual("succeeded", success.AppServerStatus);
+        AssertEqual("none", success.FailureStage);
+
+        var missingPath = Path.Combine(directory, "missing-codex.exe");
+        var failure = new CodexCliAppServerReader(missingPath, null, TimeSpan.FromMilliseconds(50))
+            .DiagnoseAsync(CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+        AssertEqual(false, failure.IsSuccessful);
+        AssertEqual("launch", failure.FailureStage);
+        AssertEqual("launcher-unavailable", failure.FailureCategory);
+
+        WithTemporaryEnvironment(CodexCliAppServerReader.CliPathEnvironmentVariable, null, () =>
+            WithTemporaryEnvironment(CodexCliAppServerReader.UsageSourceEnvironmentVariable, "invalid", () =>
+            {
+                var invalidConfiguration = CodexCliAppServerReader
+                    .DiagnoseCurrentAsync(CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+                AssertEqual(false, invalidConfiguration.IsSuccessful);
+                AssertEqual("discovery", invalidConfiguration.FailureStage);
+                AssertEqual("invalid-configuration", invalidConfiguration.FailureCategory);
+            }));
+
+        var identity = CodexDesktopIdentity.FromPackageFullNames(
+        [
+            ("OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0", "App")
+        ]);
+        var report = new UsageDiagnosticReport(
+            ProductInfo.Version,
+            identity,
+            true,
+            "enabled",
+            success).Format();
+        AssertEqual(true, report.Contains("usage-source: configured-path", StringComparison.Ordinal));
+        AssertEqual(true, report.Contains("app-server: succeeded", StringComparison.Ordinal));
+        AssertEqual(false, report.Contains("token", StringComparison.OrdinalIgnoreCase));
+        AssertEqual(false, report.Contains("account", StringComparison.OrdinalIgnoreCase));
+    });
+}
+
 static void FallsThroughUnlaunchableAutomaticExe()
 {
     WithTemporaryDirectory("Codex Automatic Fallback", directory =>
@@ -2001,7 +2197,7 @@ static void WithTemporaryDirectory(string name, Action<string> action)
     }
 }
 
-static void WithTemporaryEnvironment(string name, string value, Action action)
+static void WithTemporaryEnvironment(string name, string? value, Action action)
 {
     var previousValue = Environment.GetEnvironmentVariable(name);
     try
@@ -2343,14 +2539,53 @@ static void StartupInstallationIsEnabled()
 
 static void ScopesStartupToInstallingUser()
 {
-    var configuration = StartupTaskManager.CreateConfiguration("S-1-5-21-1234");
+    var identity = CodexDesktopIdentity.FromPackageFullNames(
+    [
+        ("OpenAI.CodexPreview_26.8.9.0_x64__previewpublisher", "Desktop")
+    ]);
+    var configuration = StartupTaskManager.CreateConfiguration(
+        "S-1-5-21-1234",
+        identity);
 
     AssertEqual("S-1-5-21-1234", configuration.UserId);
     AssertEqual("--background", configuration.Arguments);
     AssertEqual(3, configuration.RestartCount);
     AssertEqual("PT1M", configuration.RestartInterval);
     AssertEqual("PT0S", configuration.ExecutionTimeLimit);
+    AssertEqual("OpenAI.CodexPreview_previewpublisher!Desktop", configuration.AppUserModelId);
     AssertThrows<ArgumentException>(() => StartupTaskManager.CreateConfiguration(string.Empty));
+}
+
+static void BuildsCodexLaunchEventSubscription()
+{
+    const string appUserModelId = "OpenAI.CodexPreview_previewpublisher!Desktop";
+    var subscription = ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(appUserModelId);
+    AssertEqual(true, subscription.Contains("EventID=201", StringComparison.Ordinal));
+    AssertEqual(true, subscription.Contains(appUserModelId, StringComparison.Ordinal));
+    AssertEqual(true, subscription.Contains("[LaunchProcess]", StringComparison.Ordinal));
+    AssertThrows<InvalidOperationException>(() =>
+        ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+            "OpenAI.Codex_bad' or true() or '!App"));
+}
+
+static void ExitsOnlyAfterCodexRemainsAbsent()
+{
+    AssertEqual(true, IndicatorCoordinator.ShouldExitAfterCodexAbsence(
+        0,
+        disposed: false,
+        visibleCodexWindowPresent: false));
+    AssertEqual(false, IndicatorCoordinator.ShouldExitAfterCodexAbsence(
+        123,
+        disposed: false,
+        visibleCodexWindowPresent: false));
+    AssertEqual(false, IndicatorCoordinator.ShouldExitAfterCodexAbsence(
+        0,
+        disposed: true,
+        visibleCodexWindowPresent: false));
+    AssertEqual(false, IndicatorCoordinator.ShouldExitAfterCodexAbsence(
+        0,
+        disposed: false,
+        visibleCodexWindowPresent: true));
 }
 
 static void RecognizesStartupStates()

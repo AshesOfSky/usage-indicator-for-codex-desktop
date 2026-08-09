@@ -12,6 +12,7 @@ internal sealed class IndicatorCoordinator : IDisposable
     private readonly UsageOverlayWindow _overlay;
     private readonly UserSettingsStore _settingsStore;
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _codexAbsenceTimer;
     private readonly CoalescingRefreshRunner _refreshRunner = new();
     private UserSettings _settings;
     private nint _activeCodexWindow;
@@ -21,7 +22,12 @@ internal sealed class IndicatorCoordinator : IDisposable
     private int _refreshGeneration;
     private bool _disposed;
 
-    public IndicatorCoordinator(CodexWindowTracker tracker, IUsageProvider usageProvider, UsageOverlayWindow overlay, UserSettingsStore settingsStore)
+    public IndicatorCoordinator(
+        CodexWindowTracker tracker,
+        IUsageProvider usageProvider,
+        UsageOverlayWindow overlay,
+        UserSettingsStore settingsStore,
+        TimeSpan? codexAbsenceGracePeriod = null)
     {
         _tracker = tracker;
         _usageProvider = usageProvider;
@@ -30,14 +36,35 @@ internal sealed class IndicatorCoordinator : IDisposable
         _settings = settingsStore.Load();
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         _refreshTimer.Tick += async (_, _) => await RefreshAsync(force: true);
+        _codexAbsenceTimer = new DispatcherTimer
+        {
+            Interval = codexAbsenceGracePeriod ?? TimeSpan.FromMinutes(1)
+        };
+        _codexAbsenceTimer.Tick += (_, _) =>
+        {
+            _codexAbsenceTimer.Stop();
+            if (ShouldExitAfterCodexAbsence(
+                    _activeCodexWindow,
+                    _disposed,
+                    _tracker.HasVisibleWindowIncludingMinimized()))
+            {
+                ExitRequested?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            ScheduleExitIfCodexRemainsAbsent();
+        };
         _tracker.WindowChanged += TrackerOnWindowChanged;
         _overlay.RetryRequested += async (_, _) => await RefreshAsync(force: true);
     }
+
+    public event EventHandler? ExitRequested;
 
     public void Start()
     {
         _tracker.Start();
         _refreshTimer.Start();
+        ScheduleExitIfCodexRemainsAbsent();
     }
 
     public void ToggleEnabled()
@@ -138,11 +165,13 @@ internal sealed class IndicatorCoordinator : IDisposable
                 _refreshRunner.Cancel();
                 _overlay.SetOwner(0);
                 _overlay.Hide();
+                ScheduleExitIfCodexRemainsAbsent();
                 return;
             }
 
             _activeCodexWindow = eventArgs.WindowHandle.Value;
             _activeCodexWindowIsMinimized = false;
+            _codexAbsenceTimer.Stop();
             if (!_settings.Enabled)
             {
                 _overlay.Hide();
@@ -293,6 +322,21 @@ internal sealed class IndicatorCoordinator : IDisposable
         Render(_snapshot is null ? IndicatorState.Loading : IndicatorState.Available, _snapshot);
     }
 
+    private void ScheduleExitIfCodexRemainsAbsent()
+    {
+        if (!_disposed && _activeCodexWindow == 0)
+        {
+            _codexAbsenceTimer.Stop();
+            _codexAbsenceTimer.Start();
+        }
+    }
+
+    internal static bool ShouldExitAfterCodexAbsence(
+        nint activeCodexWindow,
+        bool disposed,
+        bool visibleCodexWindowPresent) =>
+        activeCodexWindow == 0 && !disposed && !visibleCodexWindowPresent;
+
     public void Dispose()
     {
         if (_disposed)
@@ -302,6 +346,7 @@ internal sealed class IndicatorCoordinator : IDisposable
 
         _disposed = true;
         _refreshTimer.Stop();
+        _codexAbsenceTimer.Stop();
         _tracker.WindowChanged -= TrackerOnWindowChanged;
         _refreshRunner.Cancel();
         _tracker.Dispose();
