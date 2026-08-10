@@ -101,6 +101,7 @@ static void VerifyLauncher(string launcherPath)
         {
             new[] { "stop" },
             new[] { "status" },
+            new[] { "diagnose" },
             new[] { "version" },
             new[] { "enable-startup" },
             new[] { "disable-startup" },
@@ -603,6 +604,7 @@ static int WriteManagedConsoleResult(IReadOnlyList<string> arguments)
           usage-indicator start
           usage-indicator stop
           usage-indicator status
+          usage-indicator diagnose
           usage-indicator version
           usage-indicator check-update
           usage-indicator update

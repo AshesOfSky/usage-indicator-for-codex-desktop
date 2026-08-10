@@ -17,9 +17,11 @@ owner publishes one.
 
 ## Credential and process boundary
 
-Usage Indicator for Codex relies on authentication already managed by a
-separately installed local Codex CLI. The companion starts only the selected
-`.exe` or `.cmd` launcher with `app-server --stdio` and sends:
+Usage Indicator for Codex relies on authentication already managed by a local
+Codex CLI. The selected launcher may be a separately installed CLI or an
+accessible Codex Desktop runtime below `%LOCALAPPDATA%\OpenAI\Codex\bin`; the
+signed WindowsApps package is never opened or modified. The companion starts
+only the selected `.exe` or `.cmd` launcher with `app-server --stdio` and sends:
 
 - `initialize`;
 - `account/read` with `refreshToken: false`; and
@@ -37,10 +39,22 @@ package files. It does not perform login, logout, token refresh, authentication
 changes, model requests, thread or turn requests, CLI installation/update, or
 Codex Desktop modification.
 
+For startup and window compatibility, it reads only the current user's Windows
+AppModel package-registration keys to discover installed `OpenAI.Codex` package
+family and application identifiers. It does not open the signed package payload
+or manifest. Invalid discovered identifiers fail closed before Task Scheduler
+registration.
+
 `CODEX_CLI_PATH` is a code-execution trust boundary. It must point to an
 absolute launcher the user trusts. The companion does not download, repair, or
 authenticate that launcher. An explicit override is authoritative and fails
 closed if it cannot be used.
+
+`CODEX_USAGE_SOURCE` only restricts automatic candidate discovery to `auto`,
+`desktop`, or `path`; it never supplies a command or executable path. Diagnostic
+output uses controlled stage/category values and redacts ordinary user profile
+roots. It does not include stderr, raw RPC responses, tokens, or account
+identifiers.
 
 An account value returned by the CLI is transformed into a deterministic,
 truncated SHA-256 fingerprint used only in memory to keep account and rate-limit

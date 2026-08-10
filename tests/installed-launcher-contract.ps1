@@ -122,6 +122,7 @@ try {
         'usage-indicator start',
         'usage-indicator stop',
         'usage-indicator status',
+        'usage-indicator diagnose',
         'usage-indicator version',
         'usage-indicator check-update',
         'usage-indicator update',

@@ -64,7 +64,7 @@ $requiredFragments = @(
     'Check: ShouldCreateShortcuts',
     'StartupPage := CreateCustomPage(',
     'wpSelectTasks,',
-    'StartupCheckBox.Caption := ''Start with Windows'';',
+    'StartupCheckBox.Caption := ''Start with Codex'';',
     'StartupCheckBox.Checked := False;',
     'ExpandConstant(''{app}\bin\usage-indicator.exe'')',
     'ExecAndCaptureOutput(',

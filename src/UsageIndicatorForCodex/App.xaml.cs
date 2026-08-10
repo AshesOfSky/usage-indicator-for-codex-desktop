@@ -32,6 +32,12 @@ public partial class App : System.Windows.Application
         }
 
         base.OnStartup(eventArgs);
+        if (options.Action == CommandLineAction.Diagnose)
+        {
+            _ = DiagnoseAndShutdownAsync();
+            return;
+        }
+
         if (options.Action is CommandLineAction.EnableCreditExpiry or CommandLineAction.DisableCreditExpiry)
         {
             _ = SetCreditExpiryAndShutdownAsync(options.Action == CommandLineAction.EnableCreditExpiry);
@@ -139,11 +145,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        var desktopIdentity = CodexDesktopIdentity.Discover();
         _coordinator = new IndicatorCoordinator(
-            new CodexWindowTracker(),
+            new CodexWindowTracker(desktopIdentity.PackageFamilyNames),
             new CodexAppServerUsageProvider(),
             new UsageOverlayWindow(),
             settingsStore);
+        _coordinator.ExitRequested += (_, _) => Shutdown(0);
         _coordinator.Start();
         _singleInstance.Start(HandleInstanceCommandAsync, HandleInstanceResponseSent);
         _hotkey = new HotkeyService();
@@ -266,6 +274,45 @@ public partial class App : System.Windows.Application
 
     internal static string GetCreditExpirySuccessMessage(bool enabled) =>
         enabled ? "Credit expiry enabled." : "Credit expiry disabled.";
+
+    private async Task DiagnoseAndShutdownAsync()
+    {
+        try
+        {
+            var identity = CodexDesktopIdentity.Discover();
+            using var tracker = new CodexWindowTracker(identity.PackageFamilyNames);
+            var startupStatus = "unavailable";
+            try
+            {
+                startupStatus = StartupTaskManager
+                    .Inspect(GetExecutablePath())
+                    .ToString()
+                    .ToLowerInvariant();
+            }
+            catch
+            {
+                // Startup inspection is independent from the usage probe.
+            }
+
+            var usage = await CodexCliAppServerReader
+                .DiagnoseCurrentAsync(CancellationToken.None);
+            var report = new UsageDiagnosticReport(
+                ProductInfo.Version,
+                identity,
+                tracker.HasVisibleWindowIncludingMinimized(),
+                startupStatus,
+                usage);
+            CommandLineOutput.Show(report.Format(), isError: false);
+            Shutdown(report.ExitCode);
+        }
+        catch (Exception)
+        {
+            CommandLineOutput.Show(
+                "Diagnosis failed safely.",
+                isError: true);
+            Shutdown(1);
+        }
+    }
 
     private static async Task<bool> StopRunningInstanceAsync()
     {

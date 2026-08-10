@@ -66,7 +66,7 @@ internal sealed class UsageOverlayWindow : Window
         {
             Width = 140,
             Height = 5,
-            Background = new SolidColorBrush(Color.FromRgb(82, 82, 91)),
+            Background = new SolidColorBrush(Color.FromRgb(198, 216, 209)),
             CornerRadius = new CornerRadius(3),
             Child = _barFill,
             VerticalAlignment = VerticalAlignment.Center
@@ -98,8 +98,8 @@ internal sealed class UsageOverlayWindow : Window
 
         _container = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(242, 28, 28, 30)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(63, 63, 70)),
+            Background = new SolidColorBrush(Color.FromArgb(246, 244, 252, 249)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(184, 206, 197)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 5, 10, 5),
@@ -160,7 +160,7 @@ internal sealed class UsageOverlayWindow : Window
             ? PatternBrush(dotted: true)
             : state == IndicatorState.Unavailable
                 ? PatternBrush(dotted: false)
-                : new SolidColorBrush(Color.FromRgb(82, 82, 91));
+                : new SolidColorBrush(Color.FromRgb(198, 216, 209));
 
         var candidates = new List<(OverlayLayout Layout, bool ShowCreditDetails)>();
         if (showCreditDetails)
@@ -273,7 +273,7 @@ internal sealed class UsageOverlayWindow : Window
     private static TextBlock NewTextBlock(string? text = null) => new()
     {
         Text = text ?? string.Empty,
-        Foreground = new SolidColorBrush(Color.FromRgb(244, 244, 245)),
+        Foreground = new SolidColorBrush(Color.FromRgb(36, 50, 45)),
         FontFamily = new FontFamily("Segoe UI"),
         FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center
@@ -285,7 +285,7 @@ internal sealed class UsageOverlayWindow : Window
         Width = IconSizeDip,
         Height = IconSizeDip,
         Stretch = Stretch.None,
-        Stroke = new SolidColorBrush(Color.FromRgb(244, 244, 245)),
+        Stroke = new SolidColorBrush(Color.FromRgb(36, 50, 45)),
         StrokeThickness = IconStrokeThicknessDip,
         StrokeStartLineCap = PenLineCap.Round,
         StrokeEndLineCap = PenLineCap.Round,
@@ -299,12 +299,12 @@ internal sealed class UsageOverlayWindow : Window
         IndicatorTone.Green => new SolidColorBrush(Color.FromRgb(34, 197, 94)),
         IndicatorTone.Amber => new SolidColorBrush(Color.FromRgb(245, 158, 11)),
         IndicatorTone.Red => new SolidColorBrush(Color.FromRgb(239, 68, 68)),
-        _ => new SolidColorBrush(Color.FromRgb(161, 161, 170))
+        _ => new SolidColorBrush(Color.FromRgb(125, 146, 138))
     };
 
     private static System.Windows.Media.Brush PatternBrush(bool dotted)
     {
-        var color = new SolidColorBrush(Color.FromRgb(161, 161, 170));
+        var color = new SolidColorBrush(Color.FromRgb(125, 146, 138));
         var drawing = new DrawingGroup();
         if (dotted)
         {

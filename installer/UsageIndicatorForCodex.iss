@@ -263,10 +263,10 @@ begin
   StartupPage := CreateCustomPage(
     wpSelectTasks,
     'Startup',
-    'Choose whether Usage Indicator for Codex starts when you sign in.');
+    'Choose whether Usage Indicator for Codex starts together with Codex Desktop.');
   StartupCheckBox := TNewCheckBox.Create(StartupPage.Surface);
   StartupCheckBox.Parent := StartupPage.Surface;
-  StartupCheckBox.Caption := 'Start with Windows';
+  StartupCheckBox.Caption := 'Start with Codex';
   StartupCheckBox.Left := 0;
   StartupCheckBox.Top := ScaleY(8);
   StartupCheckBox.Width := StartupPage.SurfaceWidth;

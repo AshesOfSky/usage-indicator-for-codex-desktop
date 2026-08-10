@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -97,6 +98,12 @@ internal sealed class ReleaseUpdateClient : IReleaseUpdateClient
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken)
     {
         using var response = await _httpClient.GetAsync(_latestReleaseUri, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new InvalidOperationException(
+                "No publicly readable stable release was found. Private GitHub repositories are not supported by the credential-free updater.");
+        }
+
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         var release = ParseLatestStableRelease(json, _allowLoopbackHttp);
