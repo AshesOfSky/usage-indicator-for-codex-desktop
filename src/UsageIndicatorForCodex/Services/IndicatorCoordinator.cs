@@ -12,6 +12,7 @@ internal sealed class IndicatorCoordinator : IDisposable
     private readonly UsageOverlayWindow _overlay;
     private readonly UserSettingsStore _settingsStore;
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _retryTimer;
     private readonly DispatcherTimer _codexAbsenceTimer;
     private readonly CoalescingRefreshRunner _refreshRunner = new();
     private UserSettings _settings;
@@ -20,6 +21,7 @@ internal sealed class IndicatorCoordinator : IDisposable
     private UsageSnapshot? _snapshot;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue;
     private int _refreshGeneration;
+    private int _consecutiveRefreshFailures;
     private bool _disposed;
 
     public IndicatorCoordinator(
@@ -36,6 +38,12 @@ internal sealed class IndicatorCoordinator : IDisposable
         _settings = settingsStore.Load();
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         _refreshTimer.Tick += async (_, _) => await RefreshAsync(force: true);
+        _retryTimer = new DispatcherTimer();
+        _retryTimer.Tick += async (_, _) =>
+        {
+            _retryTimer.Stop();
+            await RefreshAsync(force: true);
+        };
         _codexAbsenceTimer = new DispatcherTimer
         {
             Interval = codexAbsenceGracePeriod ?? TimeSpan.FromMinutes(1)
@@ -152,6 +160,7 @@ internal sealed class IndicatorCoordinator : IDisposable
             {
                 _activeCodexWindowIsMinimized = true;
                 _refreshGeneration++;
+                ResetRetryState();
                 _refreshRunner.Cancel();
                 _overlay.Hide();
                 return;
@@ -194,10 +203,15 @@ internal sealed class IndicatorCoordinator : IDisposable
         });
     }
 
-    private Task RefreshAsync(bool force) => _refreshRunner.RunAsync(cancellationToken => RefreshOnceAsync(force, cancellationToken));
+    private Task RefreshAsync(bool force)
+    {
+        _retryTimer.Stop();
+        return _refreshRunner.RunAsync(cancellationToken => RefreshOnceAsync(force, cancellationToken));
+    }
 
     private async Task RefreshOnceAsync(bool force, CancellationToken cancellationToken)
     {
+        _retryTimer.Stop();
         if (_disposed
             || !_settings.Enabled
             || _activeCodexWindow == 0
@@ -235,6 +249,7 @@ internal sealed class IndicatorCoordinator : IDisposable
             {
                 _lastRefresh = DateTimeOffset.UtcNow;
                 Render(IndicatorState.Unavailable, null);
+                ScheduleRetry();
             }
         }
     }
@@ -282,6 +297,7 @@ internal sealed class IndicatorCoordinator : IDisposable
 
         _snapshot = snapshot;
         _lastRefresh = DateTimeOffset.UtcNow;
+        ResetRetryState();
         Render(IndicatorState.Available, snapshot);
     }
 
@@ -290,6 +306,29 @@ internal sealed class IndicatorCoordinator : IDisposable
         _refreshGeneration++;
         _snapshot = null;
         _lastRefresh = DateTimeOffset.MinValue;
+        ResetRetryState();
+    }
+
+    private void ScheduleRetry()
+    {
+        if (_disposed
+            || !_settings.Enabled
+            || _activeCodexWindow == 0
+            || _activeCodexWindowIsMinimized)
+        {
+            return;
+        }
+
+        _consecutiveRefreshFailures++;
+        _retryTimer.Stop();
+        _retryTimer.Interval = UsageRetryPolicy.GetDelay(_consecutiveRefreshFailures);
+        _retryTimer.Start();
+    }
+
+    private void ResetRetryState()
+    {
+        _retryTimer.Stop();
+        _consecutiveRefreshFailures = 0;
     }
 
     private void Render(IndicatorState state, UsageSnapshot? snapshot)
@@ -346,6 +385,7 @@ internal sealed class IndicatorCoordinator : IDisposable
 
         _disposed = true;
         _refreshTimer.Stop();
+        _retryTimer.Stop();
         _codexAbsenceTimer.Stop();
         _tracker.WindowChanged -= TrackerOnWindowChanged;
         _refreshRunner.Cancel();

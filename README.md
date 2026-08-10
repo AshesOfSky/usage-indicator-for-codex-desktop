@@ -215,10 +215,13 @@ usage-indicator enable-startup
 
 This creates or updates the current user's `UsageIndicatorForCodex` Task
 Scheduler event task. It listens for the Windows AppModel Runtime launch event
-for the AppUserModelId discovered from the current user's installed
-`OpenAI.Codex` package. The stable `OpenAI.Codex_2p2nqsd0c76g0!App` identity is
-kept as a compatibility fallback. Signing in to Windows alone does not start
-the companion. When Codex launches, the task launches the internal GUI in
+for every validated AppUserModelId discovered from the current user's installed
+`OpenAI.Codex` packages. The stable `OpenAI.Codex_2p2nqsd0c76g0!App` identity is
+kept as a compatibility fallback. On later launches, the companion refreshes
+an enabled, positively recognized owned task if the discovered identity set has
+changed. It never enables a disabled task or modifies a foreign same-name task.
+Signing in to Windows alone does not start the companion. When Codex launches,
+the task launches the internal GUI in
 background mode using `UsageIndicatorForCodex.Gui.exe --background`, has no
 execution-time limit, and retries a crash up to three times at one-minute
 intervals. This is an internal scheduled action, not a public command.
@@ -381,7 +384,9 @@ responses fail closed to `Usage unavailable`.
 
 - `Usage —` means the companion is loading or refreshing.
 - `Usage unavailable` means no verified current CLI-account response was
-  available. Usage unavailable does not mean 0% remaining. Clicking it retries.
+  available. Usage unavailable does not mean 0% remaining. The companion
+  retries transient failures after 15 seconds, then 30 seconds, 1 minute,
+  2 minutes, and at most every 5 minutes. Clicking it retries immediately.
 - A percentage appears only after a verified ChatGPT-account response with an
   active reset window.
 - Reset-credit expiry is opt-in and disabled by default. Enable or disable it
@@ -497,7 +502,8 @@ $env:CODEX_USAGE_SOURCE
 [Environment]::GetEnvironmentVariable('CODEX_USAGE_SOURCE', 'User')
 ```
 
-Clicking `Usage unavailable` retries. Do not provide tokens, API keys,
+Transient failures retry automatically with bounded backoff; clicking
+`Usage unavailable` retries immediately. Do not provide tokens, API keys,
 credential files, browser profiles, or authentication data when reporting this
 problem.
 

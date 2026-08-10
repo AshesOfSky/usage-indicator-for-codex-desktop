@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 
 if (args.Contains("--fake-app-server", StringComparer.OrdinalIgnoreCase))
@@ -103,6 +104,8 @@ var checks = new (string Name, Action Run)[]
     ("measures layouts against available title-bar space", MeasuresLayoutsAgainstAvailableWidth),
     ("coalesces overlapping refresh requests", CoalescesOverlappingRefreshRequests),
     ("cancels and replaces refresh requests", CancelsAndReplacesRefreshRequests),
+    ("backs off transient usage retries without exceeding the normal refresh interval", BacksOffTransientUsageRetries),
+    ("schedules and cancels an automatic retry after a usage failure", SchedulesAndCancelsAutomaticUsageRetry),
     ("parses application commands strictly", ParsesApplicationCommandsStrictly),
     ("applies credit-expiry commands to stopped and running instances", AppliesCreditExpiryCommands),
     ("re-renders credit-expiry preference without refreshing usage", ReRendersCreditExpiryPreferenceWithoutRefresh),
@@ -180,6 +183,8 @@ var checks = new (string Name, Action Run)[]
     ("rejects startup enable when canonical ownership is unrecognized", RejectsEnableWithForeignCanonicalTask),
     ("rejects startup enable when legacy ownership is unrecognized", RejectsEnableWithForeignLegacyTask),
     ("updates only a recognized canonical startup task", UpdatesRecognizedCanonicalStartupTask),
+    ("refreshes an enabled owned startup trigger when Codex identities change", RefreshesStaleEnabledStartupTrigger),
+    ("preserves current, disabled, and foreign startup triggers", PreservesStartupTriggersThatMustNotBeRefreshed),
     ("migrates a launcher-backed canonical startup task to the GUI", MigratesLauncherBackedCanonicalStartupTask),
     ("removes a launcher-backed canonical startup task during disable and uninstall", RemovesLauncherBackedCanonicalStartupTask),
     ("preserves foreign same-name launcher collisions without mutation", PreservesForeignLauncherCollisionsWithoutMutation),
@@ -255,7 +260,7 @@ static void UsesCanonicalAssemblyIdentities()
 
 static void UsesAuthoritativeProductVersion()
 {
-    AssertEqual("0.3.0", ProductInfo.Version);
+    AssertEqual("0.3.1", ProductInfo.Version);
     AssertEqual(
         ProductInfo.Version,
         typeof(UsageIndicatorForCodex.App).Assembly
@@ -627,6 +632,67 @@ static void CancelsAndReplacesRefreshRequests()
     AssertEqual(true, replacementRan.Task.IsCompleted);
 }
 
+static void BacksOffTransientUsageRetries()
+{
+    AssertEqual(TimeSpan.FromSeconds(15), UsageRetryPolicy.GetDelay(1));
+    AssertEqual(TimeSpan.FromSeconds(30), UsageRetryPolicy.GetDelay(2));
+    AssertEqual(TimeSpan.FromMinutes(1), UsageRetryPolicy.GetDelay(3));
+    AssertEqual(TimeSpan.FromMinutes(2), UsageRetryPolicy.GetDelay(4));
+    AssertEqual(TimeSpan.FromMinutes(5), UsageRetryPolicy.GetDelay(5));
+    AssertEqual(TimeSpan.FromMinutes(5), UsageRetryPolicy.GetDelay(50));
+    AssertThrows<ArgumentOutOfRangeException>(() => UsageRetryPolicy.GetDelay(0));
+    AssertThrows<ArgumentOutOfRangeException>(() => UsageRetryPolicy.GetDelay(-1));
+}
+
+static void SchedulesAndCancelsAutomaticUsageRetry()
+{
+    Exception? failure = null;
+    var thread = new Thread(() =>
+    {
+        try
+        {
+            WithTemporarySettingsFile(path =>
+            {
+                var overlay = new UsageOverlayWindow();
+                var ownerHandle = new System.Windows.Interop.WindowInteropHelper(overlay).EnsureHandle();
+                using var coordinator = new IndicatorCoordinator(
+                    new CodexWindowTracker(),
+                    new FailingUsageProvider(),
+                    overlay,
+                    new UserSettingsStore(path));
+                typeof(IndicatorCoordinator)
+                    .GetField("_activeCodexWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(coordinator, ownerHandle);
+
+                var refresh = (Task)typeof(IndicatorCoordinator)
+                    .GetMethod("RefreshOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(coordinator, [true, CancellationToken.None])!;
+                refresh.GetAwaiter().GetResult();
+
+                var retryTimer = (System.Windows.Threading.DispatcherTimer)typeof(IndicatorCoordinator)
+                    .GetField("_retryTimer", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(coordinator)!;
+                AssertEqual(true, retryTimer.IsEnabled);
+                AssertEqual(TimeSpan.FromSeconds(15), retryTimer.Interval);
+
+                coordinator.ToggleEnabled();
+                AssertEqual(false, retryTimer.IsEnabled);
+            });
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+        }
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    if (failure is not null)
+    {
+        throw failure;
+    }
+}
+
 static void ParsesApplicationCommandsStrictly()
 {
     const string expectedUsage = """
@@ -902,7 +968,7 @@ static void ChecksForUpdatesWithoutDownloadingAssets()
 
     AssertEqual(true, result.IsAvailable);
     AssertEqual(1, handler.Requests.Count);
-    AssertEqual("Update available: 0.4.0 (current 0.3.0).", result.Message);
+    AssertEqual("Update available: 0.4.0 (current 0.3.1).", result.Message);
 }
 
 static void ExplainsPrivateOrUnpublishedUpdateRepository()
@@ -2541,7 +2607,8 @@ static void ScopesStartupToInstallingUser()
 {
     var identity = CodexDesktopIdentity.FromPackageFullNames(
     [
-        ("OpenAI.CodexPreview_26.8.9.0_x64__previewpublisher", "Desktop")
+        ("OpenAI.CodexPreview_26.8.9.0_x64__previewpublisher", "Desktop"),
+        ("OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0", "App")
     ]);
     var configuration = StartupTaskManager.CreateConfiguration(
         "S-1-5-21-1234",
@@ -2552,17 +2619,33 @@ static void ScopesStartupToInstallingUser()
     AssertEqual(3, configuration.RestartCount);
     AssertEqual("PT1M", configuration.RestartInterval);
     AssertEqual("PT0S", configuration.ExecutionTimeLimit);
-    AssertEqual("OpenAI.CodexPreview_previewpublisher!Desktop", configuration.AppUserModelId);
+    AssertEqual(2, configuration.AppUserModelIds.Count);
+    AssertEqual("OpenAI.CodexPreview_previewpublisher!Desktop", configuration.AppUserModelIds[0]);
+    AssertEqual("OpenAI.Codex_2p2nqsd0c76g0!App", configuration.AppUserModelIds[1]);
     AssertThrows<ArgumentException>(() => StartupTaskManager.CreateConfiguration(string.Empty));
 }
 
 static void BuildsCodexLaunchEventSubscription()
 {
-    const string appUserModelId = "OpenAI.CodexPreview_previewpublisher!Desktop";
-    var subscription = ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(appUserModelId);
+    const string previewAppUserModelId = "OpenAI.CodexPreview_previewpublisher!Desktop";
+    const string stableAppUserModelId = "OpenAI.Codex_2p2nqsd0c76g0!App";
+    var subscription = ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+    [
+        previewAppUserModelId,
+        stableAppUserModelId,
+        previewAppUserModelId.ToUpperInvariant()
+    ]);
     AssertEqual(true, subscription.Contains("EventID=201", StringComparison.Ordinal));
-    AssertEqual(true, subscription.Contains(appUserModelId, StringComparison.Ordinal));
+    AssertEqual(true, subscription.Contains(previewAppUserModelId, StringComparison.Ordinal));
+    AssertEqual(true, subscription.Contains(stableAppUserModelId, StringComparison.Ordinal));
+    AssertEqual(1, Regex.Matches(subscription, Regex.Escape(previewAppUserModelId), RegexOptions.IgnoreCase).Count);
     AssertEqual(true, subscription.Contains("[LaunchProcess]", StringComparison.Ordinal));
+    _ = System.Xml.Linq.XDocument.Parse(subscription);
+    AssertThrows<InvalidOperationException>(() =>
+        ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(Array.Empty<string>()));
+    AssertThrows<InvalidOperationException>(() =>
+        ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+            Enumerable.Range(0, 17).Select(index => $"OpenAI.Codex_{index}!App")));
     AssertThrows<InvalidOperationException>(() =>
         ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
             "OpenAI.Codex_bad' or true() or '!App"));
@@ -2770,6 +2853,93 @@ static void UpdatesRecognizedCanonicalStartupTask()
     AssertEqual(true, scheduler.Tasks[StartupTaskManager.TaskName].IsEnabled);
 }
 
+static void RefreshesStaleEnabledStartupTrigger()
+{
+    const string executablePath = @"C:\Apps\UsageIndicatorForCodex.Gui.exe";
+    var identity = CodexDesktopIdentity.FromPackageFullNames(
+    [
+        ("OpenAI.CodexPreview_26.8.9.0_x64__previewpublisher", "Desktop"),
+        ("OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0", "App")
+    ]);
+    var scheduler = new RecordingStartupTaskScheduler();
+    scheduler.Tasks[StartupTaskManager.TaskName] = new StartupTaskInfo(
+        executablePath,
+        "--background",
+        "Shows the Usage Indicator for Codex companion.",
+        true,
+        "stale-subscription");
+
+    AssertEqual(true, StartupTaskManager.RefreshEnabledTask(
+        executablePath,
+        scheduler,
+        identity,
+        "S-1-5-21-1234"));
+
+    AssertEqual(3, scheduler.Operations.Count);
+    AssertEqual(
+        $"Register:{StartupTaskManager.TaskName}:{StartupTaskRegistrationMode.Update}",
+        scheduler.Operations[2]);
+    AssertEqual(2, scheduler.RegisteredConfiguration!.AppUserModelIds.Count);
+    AssertEqual(
+        ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+            scheduler.RegisteredConfiguration.AppUserModelIds),
+        scheduler.Tasks[StartupTaskManager.TaskName].EventSubscription);
+}
+
+static void PreservesStartupTriggersThatMustNotBeRefreshed()
+{
+    const string executablePath = @"C:\Apps\UsageIndicatorForCodex.Gui.exe";
+    var identity = CodexDesktopIdentity.FromPackageFullNames(
+    [
+        ("OpenAI.Codex_26.803.5235.0_x64__2p2nqsd0c76g0", "App")
+    ]);
+    var currentSubscription = ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+        identity.AppUserModelIds);
+
+    var current = new RecordingStartupTaskScheduler();
+    current.Tasks[StartupTaskManager.TaskName] = new StartupTaskInfo(
+        executablePath,
+        "--background",
+        "Owned task.",
+        true,
+        currentSubscription);
+    AssertEqual(false, StartupTaskManager.RefreshEnabledTask(
+        executablePath,
+        current,
+        identity,
+        "S-1-5-21-1234"));
+    AssertEqual(2, current.Operations.Count);
+
+    var disabled = new RecordingStartupTaskScheduler();
+    disabled.Tasks[StartupTaskManager.TaskName] = new StartupTaskInfo(
+        executablePath,
+        "--background",
+        "Owned task.",
+        false,
+        "stale-subscription");
+    AssertEqual(false, StartupTaskManager.RefreshEnabledTask(
+        executablePath,
+        disabled,
+        identity,
+        "S-1-5-21-1234"));
+    AssertEqual(false, disabled.Tasks[StartupTaskManager.TaskName].IsEnabled);
+
+    var foreign = new RecordingStartupTaskScheduler();
+    var foreignTask = new StartupTaskInfo(
+        @"C:\Tools\Foreign.exe",
+        "--background",
+        "Foreign task.",
+        true,
+        "foreign-subscription");
+    foreign.Tasks[StartupTaskManager.TaskName] = foreignTask;
+    AssertEqual(false, StartupTaskManager.RefreshEnabledTask(
+        executablePath,
+        foreign,
+        identity,
+        "S-1-5-21-1234"));
+    AssertEqual(foreignTask, foreign.Tasks[StartupTaskManager.TaskName]);
+}
+
 static void MigratesLauncherBackedCanonicalStartupTask()
 {
     const string executablePath = @"C:\Apps\UsageIndicatorForCodex.Gui.exe";
@@ -2974,6 +3144,21 @@ static void KeepsNormalLaunchFailOpenForMigrationFailure()
         _ => throw new COMException("Scheduler unavailable.")));
     AssertEqual(true, App.TryMigrateLegacyStartup(
         () => @"C:\Apps\UsageIndicatorForCodex.Gui.exe",
+        _ => true));
+
+    var refreshCalled = false;
+    AssertEqual(false, App.TryMaintainStartup(
+        () => @"C:\Apps\UsageIndicatorForCodex.Gui.exe",
+        _ => throw new COMException("Scheduler unavailable."),
+        _ =>
+        {
+            refreshCalled = true;
+            return true;
+        }));
+    AssertEqual(false, refreshCalled);
+    AssertEqual(true, App.TryMaintainStartup(
+        () => @"C:\Apps\UsageIndicatorForCodex.Gui.exe",
+        _ => false,
         _ => true));
 }
 
@@ -3232,7 +3417,9 @@ internal sealed class RecordingStartupTaskScheduler : IStartupTaskScheduler
             executablePath,
             configuration.Arguments,
             "Shows the Usage Indicator for Codex companion.",
-            true);
+            true,
+            ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+                configuration.AppUserModelIds));
     }
 
     public void Delete(string taskName)
@@ -3277,6 +3464,12 @@ internal sealed class CountingUsageProvider : IUsageProvider
             DateTimeOffset.UtcNow.AddHours(1),
             DateTimeOffset.UtcNow.AddMinutes(30)));
     }
+}
+
+internal sealed class FailingUsageProvider : IUsageProvider
+{
+    public Task<UsageSnapshot> ReadAsync(CancellationToken cancellationToken) =>
+        Task.FromException<UsageSnapshot>(new IOException("Transient usage failure."));
 }
 
 internal sealed class RecordingUpdateScenario :

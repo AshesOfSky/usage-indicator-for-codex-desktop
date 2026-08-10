@@ -96,6 +96,56 @@ public static class StartupTaskManager
         return true;
     }
 
+    internal static bool TryRefreshEnabledTask(string executablePath)
+    {
+        try
+        {
+            return RefreshEnabledTask(executablePath, new ComStartupTaskScheduler());
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool RefreshEnabledTask(
+        string executablePath,
+        IStartupTaskScheduler scheduler,
+        CodexDesktopIdentity? desktopIdentity = null,
+        string? userId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
+        ArgumentNullException.ThrowIfNull(scheduler);
+        var inventory = ReadInventory(executablePath, scheduler);
+        if (inventory.UnrecognizedNames.Count > 0
+            || inventory.CanonicalOwnership != StartupTaskOwnership.Recognized
+            || inventory.Canonical?.IsEnabled != true
+            || inventory.LegacyOwnership != StartupTaskOwnership.Absent)
+        {
+            return false;
+        }
+
+        var configuration = CreateConfiguration(
+            userId ?? GetCurrentUserId(),
+            desktopIdentity);
+        var desiredSubscription = ComStartupTaskScheduler.CreateCodexLaunchEventSubscription(
+            configuration.AppUserModelIds);
+        if (string.Equals(
+            inventory.Canonical.EventSubscription,
+            desiredSubscription,
+            StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        scheduler.Register(
+            TaskName,
+            executablePath,
+            configuration,
+            StartupTaskRegistrationMode.Update);
+        return true;
+    }
+
     internal static StartupTaskConfiguration CreateConfiguration(
         string userId,
         CodexDesktopIdentity? desktopIdentity = null)
@@ -108,7 +158,7 @@ public static class StartupTaskManager
             3,
             "PT1M",
             "PT0S",
-            identity.PrimaryAppUserModelId);
+            identity.AppUserModelIds.ToArray());
     }
 
     internal static StartupTaskState Inspect(string executablePath) =>
@@ -247,8 +297,11 @@ public static class StartupTaskManager
     }
 
     private static StartupTaskConfiguration CreateConfigurationForCurrentUser() =>
-        CreateConfiguration(WindowsIdentity.GetCurrent().User?.Value
-            ?? throw new InvalidOperationException("The Windows user could not be identified."));
+        CreateConfiguration(GetCurrentUserId());
+
+    private static string GetCurrentUserId() =>
+        WindowsIdentity.GetCurrent().User?.Value
+            ?? throw new InvalidOperationException("The Windows user could not be identified.");
 
     private static string? NormalizeExecutablePath(string path)
     {
@@ -403,22 +456,34 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
         dynamic definition = task.Definition;
         dynamic actions = definition.Actions;
         var description = (string?)definition.RegistrationInfo.Description ?? string.Empty;
+        var eventSubscription = ReadEventSubscription(definition);
         if ((int)actions.Count != 1)
         {
-            return new StartupTaskInfo(string.Empty, string.Empty, description, (bool)task.Enabled);
+            return new StartupTaskInfo(
+                string.Empty,
+                string.Empty,
+                description,
+                (bool)task.Enabled,
+                eventSubscription);
         }
 
         dynamic action = actions.Item(1);
         if ((int)action.Type != 0) // TASK_ACTION_EXEC
         {
-            return new StartupTaskInfo(string.Empty, string.Empty, description, (bool)task.Enabled);
+            return new StartupTaskInfo(
+                string.Empty,
+                string.Empty,
+                description,
+                (bool)task.Enabled,
+                eventSubscription);
         }
 
         return new StartupTaskInfo(
             (string?)action.Path ?? string.Empty,
             (string?)action.Arguments ?? string.Empty,
             description,
-            (bool)task.Enabled);
+            (bool)task.Enabled,
+            eventSubscription);
     }
 
     public void Register(
@@ -444,7 +509,7 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
         dynamic trigger = definition.Triggers.Create(0); // TASK_TRIGGER_EVENT
         trigger.Enabled = true;
         trigger.Subscription = CreateCodexLaunchEventSubscription(
-            configuration.AppUserModelId);
+            configuration.AppUserModelIds);
 
         dynamic action = definition.Actions.Create(0); // TASK_ACTION_EXEC
         action.Path = executablePath;
@@ -462,24 +527,66 @@ internal sealed class ComStartupTaskScheduler : IStartupTaskScheduler
 
     public void Delete(string taskName) => _root.DeleteTask(taskName, 0);
 
-    internal static string CreateCodexLaunchEventSubscription(string appUserModelId)
+    internal static string CreateCodexLaunchEventSubscription(string appUserModelId) =>
+        CreateCodexLaunchEventSubscription([appUserModelId]);
+
+    internal static string CreateCodexLaunchEventSubscription(
+        IEnumerable<string> appUserModelIds)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appUserModelId);
-        if (!Regex.IsMatch(
-            appUserModelId,
-            "^[A-Za-z0-9._-]+![A-Za-z0-9._-]+$",
-            RegexOptions.CultureInvariant))
+        ArgumentNullException.ThrowIfNull(appUserModelIds);
+        var identities = appUserModelIds
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (identities.Length is 0 or > 16)
         {
             throw new InvalidOperationException(
-                "The discovered Codex AppUserModelId is not safe for an event subscription.");
+                "Between one and sixteen Codex AppUserModelIds are required for an event subscription.");
         }
 
+        foreach (var appUserModelId in identities)
+        {
+            if (string.IsNullOrWhiteSpace(appUserModelId)
+                || !Regex.IsMatch(
+                    appUserModelId,
+                    "^[A-Za-z0-9._-]+![A-Za-z0-9._-]+$",
+                    RegexOptions.CultureInvariant))
+            {
+                throw new InvalidOperationException(
+                    "A discovered Codex AppUserModelId is not safe for an event subscription.");
+            }
+        }
+
+        var applicationPredicate = string.Join(
+            " or ",
+            identities.Select(appUserModelId =>
+                $"Data[@Name='ApplicationName']='{appUserModelId}'"));
         return "<QueryList><Query Id=\"0\" Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
             + "<Select Path=\"Microsoft-Windows-AppModel-Runtime/Admin\">"
             + "*[System[Provider[@Name='Microsoft-Windows-AppModel-Runtime'] and EventID=201]] "
-            + $"and *[EventData[Data[@Name='ApplicationName']='{appUserModelId}' "
+            + $"and *[EventData[({applicationPredicate}) "
             + "and Data[@Name='Message']='[LaunchProcess]']]"
             + "</Select></Query></QueryList>";
+    }
+
+    private static string ReadEventSubscription(dynamic definition)
+    {
+        try
+        {
+            dynamic triggers = definition.Triggers;
+            if ((int)triggers.Count != 1)
+            {
+                return string.Empty;
+            }
+
+            dynamic trigger = triggers.Item(1);
+            return (int)trigger.Type == 0 // TASK_TRIGGER_EVENT
+                ? (string?)trigger.Subscription ?? string.Empty
+                : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 }
 
@@ -489,10 +596,11 @@ internal sealed record StartupTaskConfiguration(
     int RestartCount,
     string RestartInterval,
     string ExecutionTimeLimit,
-    string AppUserModelId);
+    IReadOnlyList<string> AppUserModelIds);
 
 internal sealed record StartupTaskInfo(
     string ExecutablePath,
     string Arguments,
     string Description,
-    bool IsEnabled = true);
+    bool IsEnabled = true,
+    string EventSubscription = "");

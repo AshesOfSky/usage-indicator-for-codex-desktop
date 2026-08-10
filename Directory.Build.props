@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <UsageIndicatorProductVersion>0.3.0</UsageIndicatorProductVersion>
+    <UsageIndicatorProductVersion>0.3.1</UsageIndicatorProductVersion>
     <Version>$(UsageIndicatorProductVersion)</Version>
     <VersionPrefix>$(UsageIndicatorProductVersion)</VersionPrefix>
     <AssemblyVersion>$(UsageIndicatorProductVersion).0</AssemblyVersion>

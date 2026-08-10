@@ -43,7 +43,10 @@ For startup and window compatibility, it reads only the current user's Windows
 AppModel package-registration keys to discover installed `OpenAI.Codex` package
 family and application identifiers. It does not open the signed package payload
 or manifest. Invalid discovered identifiers fail closed before Task Scheduler
-registration.
+registration. The event trigger includes at most sixteen validated discovered
+AppUserModelIds. Automatic trigger refresh is restricted to an enabled task
+whose executable and arguments are positively recognized as owned; disabled or
+foreign same-name tasks are preserved.
 
 `CODEX_CLI_PATH` is a code-execution trust boundary. It must point to an
 absolute launcher the user trusts. The companion does not download, repair, or

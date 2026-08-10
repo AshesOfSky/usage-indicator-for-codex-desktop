@@ -94,7 +94,7 @@ if ($RequirePreservedLocalFiles -or $stagedSuperpowersDeletions.Count -gt 0) {
 
 . $metadataScript
 $metadata = Get-UsageIndicatorProductMetadata -RepositoryRoot $repositoryRoot
-if ($metadata.Version -cne '0.3.0') {
+if ($metadata.Version -cne '0.3.1') {
     throw "Unexpected product version: $($metadata.Version)"
 }
 
@@ -108,7 +108,7 @@ if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
     throw "Canonical release notes file is empty: $releaseNotesPath"
 }
 $expectedReleaseComparison =
-    'https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/compare/21ff2e6...v0.3.0'
+    'https://github.com/AshesOfSky/usage-indicator-for-codex-desktop/compare/v0.3.0...v0.3.1'
 $releaseComparisons = @(
     [regex]::Matches(
         $releaseNotes,
@@ -709,6 +709,46 @@ $ciWorkflow = Get-Content -LiteralPath (
     Join-Path $repositoryRoot '.github\workflows\ci.yml') -Raw
 $releaseWorkflow = Get-Content -LiteralPath (
     Join-Path $repositoryRoot '.github\workflows\release.yml') -Raw
+$dependabotPath = Join-Path $repositoryRoot '.github\dependabot.yml'
+if (-not (Test-Path -LiteralPath $dependabotPath -PathType Leaf)) {
+    throw 'Dependabot configuration is missing.'
+}
+$dependabot = Get-Content -LiteralPath $dependabotPath -Raw
+foreach ($requiredDependabotFragment in @(
+    'version: 2',
+    'package-ecosystem: github-actions',
+    'directory: "/"',
+    'interval: weekly',
+    'open-pull-requests-limit: 5'
+)) {
+    if ($dependabot.IndexOf($requiredDependabotFragment, [StringComparison]::Ordinal) -lt 0) {
+        throw "Dependabot configuration is missing required workflow maintenance: $requiredDependabotFragment"
+    }
+}
+
+$actionPins = [ordered]@{
+    Checkout = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1'
+    SetupDotnet = 'actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0'
+    UploadArtifact = 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1'
+}
+$workflowActionContracts = [ordered]@{
+    CI = $ciWorkflow
+    Release = $releaseWorkflow
+}
+foreach ($workflowEntry in $workflowActionContracts.GetEnumerator()) {
+    foreach ($pinName in @('Checkout', 'SetupDotnet')) {
+        $pin = $actionPins[$pinName]
+        if (@([regex]::Matches($workflowEntry.Value, [regex]::Escape($pin))).Count -ne 1) {
+            throw "$($workflowEntry.Key) must contain exactly one reviewed $pinName action pin: $pin"
+        }
+    }
+    if ($workflowEntry.Value -match 'uses:\s+actions/(?:checkout|setup-dotnet|upload-artifact)@v[0-9]+') {
+        throw "$($workflowEntry.Key) contains a floating major-version GitHub Action reference."
+    }
+}
+if (@([regex]::Matches($ciWorkflow, [regex]::Escape($actionPins.UploadArtifact))).Count -ne 1) {
+    throw "CI must contain exactly one reviewed UploadArtifact action pin: $($actionPins.UploadArtifact)"
+}
 $innoVerifier = Get-Content -LiteralPath (
     Join-Path $repositoryRoot 'scripts\verify-inno-setup.ps1') -Raw
 if ($ciWorkflow.IndexOf('name: usage-indicator-for-codex-release-assets', [StringComparison]::Ordinal) -lt 0) {
