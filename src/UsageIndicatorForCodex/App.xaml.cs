@@ -131,7 +131,10 @@ public partial class App : System.Windows.Application
 
         if (options.Action == CommandLineAction.Run)
         {
-            _ = TryMigrateLegacyStartup(GetExecutablePath, StartupTaskManager.TryMigrateLegacyTask);
+            _ = TryMaintainStartup(
+                GetExecutablePath,
+                StartupTaskManager.TryMigrateLegacyTask,
+                StartupTaskManager.TryRefreshEnabledTask);
         }
 
         var settingsStore = new UserSettingsStore();
@@ -358,6 +361,25 @@ public partial class App : System.Windows.Application
         try
         {
             return migration(executablePathResolver());
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryMaintainStartup(
+        Func<string> executablePathResolver,
+        Func<string, bool> migration,
+        Func<string, bool> refresh)
+    {
+        ArgumentNullException.ThrowIfNull(executablePathResolver);
+        ArgumentNullException.ThrowIfNull(migration);
+        ArgumentNullException.ThrowIfNull(refresh);
+        try
+        {
+            var executablePath = executablePathResolver();
+            return migration(executablePath) || refresh(executablePath);
         }
         catch
         {
